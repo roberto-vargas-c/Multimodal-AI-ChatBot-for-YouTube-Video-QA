@@ -26,7 +26,8 @@ vi.mock("../src/llm", () => ({
           { to: me === "Jan Gehl" ? "Aldo Rossi" : "Jan Gehl", concept: "edges", response: "challenge", point: "r", passage: id },
           { to: "Somebody else", concept: "x", response: "agree", point: "r", passage: id },
         ] };
-        if (name === "chair") return { verdict: "approve with changes", agree: ["a"], disagree: ["d"], next: ["n"], questions: ["q"],
+        if (name === "chair") return { verdict: "approve with changes", agree: ["a", "b", "c"], disagree: ["d"], next: ["n"], questions: ["q"],
+          points: [{ title: "A weak edge", stance: "concern", topic: "edge", where: { side: "south", range: "ground" } }, { title: "An idea", stance: "maybe", topic: "poetry", where: {} }],
           tensions: [{ question: "city or school?", sides: [{ juror: "Jan Gehl", view: "v" }, { juror: "Aldo Rossi", view: "w" }], where: { side: "south" } }],
           reading: [{ passage: "gehl:1", why: "w" }, { passage: "nowhere:2", why: "w" }] };
         if (name === "questions") return { questions: [{ juror: "Jan Gehl", question: "For whom is the courtyard?", passage: "gehl:1" },
@@ -71,6 +72,17 @@ describe("the theoretical crit", () => {
     const r = await jury({} as never, { jurors: ["Jan Gehl", "Aldo Rossi"], project: { name: "School" } });
     expect(r.jurors[0].reasons.map(x => x.where)).toEqual([{ side: "south", range: "ground" }, undefined]);   // an empty place is no place
     expect(r.chair?.tensions[0].where).toEqual({ side: "south" });
+  });
+
+  it("gives the common ground as cards: each point with its headline, topic and place", async () => {
+    const { jury } = await import("../src/jury");
+    const r = await jury({} as never, { jurors: ["Jan Gehl", "Aldo Rossi"], project: { name: "School" } });
+    expect(r.chair?.agree).toEqual(["a", "b", "c"]);                          // the plain list stays
+    expect(r.chair?.ground).toEqual([
+      { text: "a", title: "A weak edge", stance: "concern", topic: "edge", where: { side: "south", range: "ground" } },
+      { text: "b", title: "An idea", stance: "praise", topic: "idea", where: undefined },   // an unknown stance or topic falls back
+      { text: "c" },                                                           // a point the chair did not mark is still a card
+    ]);
   });
 
   it("returns the jurors' massing moves, grounded, once each, with who proposed them", async () => {

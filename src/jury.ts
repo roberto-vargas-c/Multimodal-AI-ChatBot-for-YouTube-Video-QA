@@ -23,6 +23,9 @@ import type { Env, ProjectSummary, View } from "./types";
 export const list = <T extends z.ZodType>(item: T) => z.array(item.nullable().catch(null)).default([])
   .transform(a => a.filter((x): x is NonNullable<typeof x> => x != null));
 
+/** What a point of common ground is about: Keystone draws the diagram of its card from it */
+export const TOPICS = ["layout", "open space", "ground floor", "facade", "edge", "height", "idea"] as const;
+
 const Verdict = z.enum(["approve", "approve with changes", "reject"]).default("approve with changes");
 
 const Reading = z.object({
@@ -62,6 +65,14 @@ export const Replies = z.object({
 export const ChairAnswer = z.object({
   verdict: Verdict,
   agree: z.array(z.string()).default([]).describe("Common ground: ideas the jurors share about this project, one or two sentences each"),
+  points: list(z.object({
+    title: z.string().describe("The point as a headline of two to five words, e.g. 'A court for everyday life', 'A passive street wall'"),
+    stance: z.enum(["praise", "concern"]).catch("praise").describe("praise: the jurors credit it; concern: they agree it is a weakness"),
+    topic: z.enum(TOPICS).catch("idea").describe("What the point is about, for the diagram drawn beside it: layout (how the volumes are arranged on" +
+      " the plot), open space (a court, a garden, a square), ground floor (its uses, the entrance), facade, edge (one side of the building" +
+      " against its street or neighbour), height (the storeys against the surroundings), idea (the concept as a whole, nothing to draw)"),
+    where: WhereSchema.describe("The part of the building the point is about, only when it is about one part"),
+  })).describe("One for each item of 'agree', in the same order"),
   disagree: z.array(z.string()).default([]).describe("Where they differ, naming who, one or two sentences each"),
   tensions: list(z.object({
     question: z.string().describe("The theoretical question at stake, e.g. 'Should the courtyard belong to the school or to the city?'"),
@@ -102,7 +113,8 @@ type Reason = z.infer<typeof Reading>;
 export type Reply = z.infer<typeof Replies>["replies"][number];
 export type Comparison = z.infer<typeof JurorAnswer>["comparisons"][number];
 export type JurorResult = Omit<z.infer<typeof JurorAnswer>, "reasons" | "comparisons" | "moves"> & { juror: string; reasons: Reason[]; comparisons: Comparison[]; moves: Move[]; replies: Reply[]; passages: Hit[]; dropped: number };
-export type Chair = Omit<z.infer<typeof ChairAnswer>, "reading"> & { reading: (Hit & { why: string })[] };
+export type GroundPoint = { text: string } & Partial<z.infer<typeof ChairAnswer>["points"][number]>;
+export type Chair = Omit<z.infer<typeof ChairAnswer>, "reading" | "points"> & { ground: GroundPoint[];  reading: (Hit & { why: string })[] };
 export type JuryResult = { jurors: JurorResult[]; chair: Chair | null; moves: JurorMove[]; position?: string; precedents?: Shown[]; drawing?: Drawing };
 export type Question = z.infer<typeof QuestionsAnswer>["questions"][number] & { where?: string; title?: string };
 
@@ -299,6 +311,7 @@ export function juryGraph(env: Env) {
       const out = ChairAnswer.parse(await model.invoke([
         { role: "system", content: [
           "You chair a theoretical architecture crit. Do not average the jurors into one opinion. Set out the common ground,",
+          "with for each point a short headline, whether the jurors credit it or see a weakness, what it is about and, when it is about one part of the building, where,",
           "then the tensions: the real theoretical questions on which their positions pull apart, each side in the juror's terms, left open.",
           "Weigh the massing moves the jurors propose: where they pull in different directions, that is a tension.",
           "Where the readings and moves behind a tension are about one part of the building, say where it lies (side, floors).",
@@ -311,7 +324,10 @@ export function juryGraph(env: Env) {
           [...pool.values()].map(h => `[${h.chunkId}] ${h.author}, "${h.title}", ${h.where}: ${h.text.slice(0, 200)}`).join("\n"), s.input.views, s.input.precedents) },
       ], { runName: "chair", tags: ["jury", "chair"] }));
       const reading = out.reading.flatMap(r => { const h = pool.get(r.passage); return h ? [{ ...h, why: r.why }] : []; }).slice(0, 4);
-      return { chair: { ...out, tensions: out.tensions.filter(x => x.sides.length >= 2).slice(0, 3).map(x => ({ ...x, where: cleanWhere(x.where) })), questions: out.questions.slice(0, 3), next: out.next.slice(0, 4), reading } };
+      // the common ground as cards: each point with its headline, its topic and its place (`agree` stays, for a Keystone that lists it)
+      const { points, ...rest } = out;
+      const ground = out.agree.map((text, i) => ({ text, ...(points[i] ? { ...points[i], where: cleanWhere(points[i].where) } : {}) }));
+      return { chair: { ...rest, ground, tensions: out.tensions.filter(x => x.sides.length >= 2).slice(0, 3).map(x => ({ ...x, where: cleanWhere(x.where) })), questions: out.questions.slice(0, 3), next: out.next.slice(0, 4), reading } };
     })
     .addEdge(START, "hear")
     .addConditionalEdges("hear", s => s.jurors.filter(j => j.reasons.length).length > 1 ? "debate" : "sum_up", ["debate", "sum_up"])
