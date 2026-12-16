@@ -18,6 +18,11 @@ import { findPrecedents, forModel as precedentText, type Shown } from "./precede
 import { allMoves, cleanMoves, cleanWhere, MoveSchema, PLACE, PROPOSE, WhereSchema, type JurorMove, type Move } from "./moves";
 import type { Env, ProjectSummary, View } from "./types";
 
+/** A list in a model's answer where an item that is cut off (max_tokens) or malformed is dropped, not the whole answer: the
+ *  model's library validates the answer against the schema and fails the call on one bad item otherwise */
+export const list = <T extends z.ZodType>(item: T) => z.array(item.nullable().catch(null)).default([])
+  .transform(a => a.filter((x): x is NonNullable<typeof x> => x != null));
+
 const Verdict = z.enum(["approve", "approve with changes", "reject"]).default("approve with changes");
 
 const Reading = z.object({
@@ -36,61 +41,61 @@ export const JurorAnswer = z.object({
   position: z.string().default("").describe("The author's theoretical position in one or two sentences, in their own terms"),
   verdict: Verdict,
   summary: z.string().default("").describe("Two or three sentences in the juror's voice, about this project"),
-  reasons: z.array(Reading).default([]).describe("2-5 readings"),
-  comparisons: z.array(z.object({
+  reasons: list(Reading).describe("2-5 readings"),
+  comparisons: list(z.object({
     precedent: z.string().describe("The id of a precedent from the list"),
     point: z.string().describe("What the project does better, worse or differently than the precedent, in its picture and in what its jury praised or faulted, read through your concepts"),
-  })).default([]).describe("Up to two, only when precedents are given"),
-  moves: z.array(MoveSchema).default([]).describe("Up to three massing moves"),
+  })).describe("Up to two, only when precedents are given"),
+  moves: list(MoveSchema).describe("Up to three massing moves"),
 });
 
-const Replies = z.object({
-  replies: z.array(z.object({
+export const Replies = z.object({
+  replies: list(z.object({
     to: z.string().describe("The juror answered"),
     concept: z.string().describe("The idea at stake"),
     response: z.enum(["agree", "challenge", "extend"]),
-    point: z.string().describe("The reply, in the juror's voice"),
+    point: z.string().describe("The reply, in the juror's voice: two to four sentences"),
     passage: z.string().describe("The id of one of your own passages that grounds it"),
-  })).default([]).describe("Up to three replies"),
+  })).describe("Up to three replies"),
 });
 
 export const ChairAnswer = z.object({
   verdict: Verdict,
   agree: z.array(z.string()).default([]).describe("Common ground: ideas the jurors share about this project, one or two sentences each"),
   disagree: z.array(z.string()).default([]).describe("Where they differ, naming who, one or two sentences each"),
-  tensions: z.array(z.object({
+  tensions: list(z.object({
     question: z.string().describe("The theoretical question at stake, e.g. 'Should the courtyard belong to the school or to the city?'"),
-    sides: z.array(z.object({ juror: z.string(), view: z.string() })).default([]),
+    sides: z.array(z.object({ juror: z.string(), view: z.string() })).default([]),   // not a list(): a transform inside one has no JSON schema
     where: WhereSchema.describe("The part of the building the tension is about, when the jurors' readings and moves place it there"),
-  })).default([]).describe("Up to three: the real disagreements between positions, left open, not resolved"),
+  })).describe("Up to three: the real disagreements between positions, left open, not resolved"),
   questions: z.array(z.string()).default([]).describe("Up to three questions the crit leaves the architect to answer in the design"),
   next: z.array(z.string()).default([]).describe("Up to four things to explore in the design next"),
-  reading: z.array(z.object({
+  reading: list(z.object({
     passage: z.string().describe("The id of a passage to read next"),
     why: z.string().describe("Why it would take the architect's thinking further"),
-  })).default([]).describe("Up to four passages"),
+  })).describe("Up to four passages"),
 });
 
 // The image critic: reads the views of the model as drawings, not as a building. The criteria follow what drawing prizes publicly
 // say they judge on (originality, the use of the medium, how well the image tells its intent, its impact), in our own words.
 export const CRITERIA = ["originality", "medium", "intent", "impact"] as const;
 export const DrawingAnswer = z.object({
-  criteria: z.array(z.object({
+  criteria: list(z.object({
     criterion: z.enum(CRITERIA),
     score: z.number().min(1).max(5).describe("1 weak … 5 outstanding"),
     point: z.string().describe("What in the pictures earns the score, concretely: which view, where in it"),
-  })).default([]).describe("One per criterion"),
+  })).describe("One per criterion"),
   summary: z.string().default("").describe("Two or three sentences: what the images say about the project, and what they fail to say"),
   improve: z.array(z.string()).default([]).describe("Up to three concrete changes to the views (viewpoint, light, people, line weight, crop, what to leave out)"),
 });
 export type Drawing = z.infer<typeof DrawingAnswer>;
 
 const QuestionsAnswer = z.object({
-  questions: z.array(z.object({
+  questions: list(z.object({
     juror: z.string(),
     question: z.string().describe("A question about the architect's intention, from the juror's own concerns"),
     passage: z.string().describe("The id of the passage it comes from"),
-  })).default([]).describe("One or two per juror"),
+  })).describe("One or two per juror"),
 });
 
 type Reason = z.infer<typeof Reading>;
@@ -117,7 +122,7 @@ export function queries(p: ProjectSummary, pitch?: string): string[] {
   const kind = [p.typology, p.style].filter(Boolean).join(", ");
   return [
     [kind, p.concept, pitch].filter(Boolean).join(". ") || "what makes a good building",
-    `facade ${p.facade ?? ""} materials ${(p.materials ?? []).join(" ")}`.trim(),
+    `facade ${(p.facade ?? "").slice(0, 300)} materials ${(p.materials ?? []).join(" ")}`.trim(),
     `structure ${p.structure ?? ""}, storeys ${p.storeys ?? ""}, density`.trim(),
     ["site, street, open space, landscape", p.landscape, ...(p.context?.openSpace ?? []).slice(0, 2)].filter(Boolean).join(" ").slice(0, 300),
     ["ground floor, entrance, public life", ...(p.programme?.groundFloor ?? []).slice(0, 3).map(u => u.replace(/[\d.,]+\s*m²/g, "").trim())].join(" ").slice(0, 300),
@@ -219,12 +224,12 @@ async function judge(env: Env, juror: string, input: JuryInput): Promise<JurorRe
 /** The second round: a juror reads the others' readings and answers up to three of them, from their own passages */
 async function reply(env: Env, me: JurorResult, others: JurorResult[], input: JuryInput): Promise<Reply[]> {
   if (!me.reasons.length || !others.some(o => o.reasons.length)) return [];
-  const model = chatModel(env, { maxTokens: 4000 }).withStructuredOutput(Replies, { name: "replies" });
+  const model = chatModel(env, { maxTokens: 6000 }).withStructuredOutput(Replies, { name: "replies" });
   const out = Replies.parse(await model.invoke([
     { role: "system", content: [
       `You are ${me.juror} in the second round of a theoretical architecture crit. You have heard the other jurors.`,
       "Answer up to three of their points: agree, challenge or extend them, from your own position and only from your own passages below.",
-      "Look for real differences between the positions rather than politeness. Name the juror you answer.", stance(input),
+      "Look for real differences between the positions rather than politeness. Name the juror you answer. Keep each reply to two to four sentences.", stance(input),
       `Write in ${language(input.lang)}.`,
     ].join(" ") },
     { role: "user", content: `${brief(input)}\n\nYOUR POSITION\n${me.position}\n\nTHE OTHER JURORS\n` +
@@ -282,7 +287,9 @@ export function juryGraph(env: Env) {
       return { jurors, drawing };
     })
     .addNode("debate", async s => ({
-      jurors: await Promise.all(s.jurors.map(async j => ({ ...j, replies: await reply(env, j, s.jurors.filter(o => o !== j), s.input) }))),
+      // a juror whose replies fail (the model's answer does not parse, a timeout) stays in the crit without them
+      jurors: await Promise.all(s.jurors.map(async j => ({ ...j, replies: await reply(env, j, s.jurors.filter(o => o !== j), s.input)
+        .catch(e => { console.error(`debate: ${j.juror}: ${(e as Error).message.slice(0, 300)}`); return [] as Reply[]; }) }))),
     }))
     .addNode("sum_up", async s => {
       const heard = s.jurors.filter(j => j.reasons.length > 0);
