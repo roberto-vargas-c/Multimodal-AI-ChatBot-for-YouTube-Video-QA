@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chatModel } from "../src/llm";
-import { ChairAnswer } from "../src/jury";
+import { ChairAnswer, Replies } from "../src/jury";
 
 // The real LangChain path (ChatAnthropic.withStructuredOutput) against a stubbed Messages API: the reply the live jury got,
 // a chair cut off by max_tokens after `disagree`
@@ -41,5 +41,22 @@ describe("where a point applies", () => {
       .withStructuredOutput(ChairAnswer, { name: "chair" }).invoke("sum up"));
     expect(out.tensions.map(x => x.where)).toEqual([{ range: "ground" }, undefined]);
     expect(JSON.stringify(sent.tools?.[0].input_schema)).toContain("north-east");
+  });
+});
+
+describe("a list whose last item is cut off", () => {
+  it("keeps the whole items and drops the cut one, instead of failing the answer", async () => {
+    // the debate the live jury got: three long replies, the third cut by max_tokens before its response, point and passage
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({
+      id: "msg_1", type: "message", role: "assistant", model: "claude-haiku-5-5", stop_reason: "max_tokens", stop_sequence: null,
+      usage: { input_tokens: 10, output_tokens: 10 },
+      content: [{ type: "tool_use", id: "tu_1", name: "replies", input: { replies: [
+        { to: "Jan Gehl", concept: "Active frontage", response: "challenge", point: "p", passage: "a:1" },
+        { to: "Jan Gehl", concept: "Density", response: "disagree", point: "p", passage: "a:2" },
+        { to: "Mike Lydon", concept: "Experimentation" }] } }],
+    }), { status: 200, headers: { "content-type": "application/json", "request-id": "req_1" } }));
+    const out = Replies.parse(await chatModel({ ANTHROPIC_API_KEY: "sk-test" } as never, { maxTokens: 6000 })
+      .withStructuredOutput(Replies, { name: "replies" }).invoke("answer"));
+    expect(out.replies).toEqual([{ to: "Jan Gehl", concept: "Active frontage", response: "challenge", point: "p", passage: "a:1" }]);
   });
 });
