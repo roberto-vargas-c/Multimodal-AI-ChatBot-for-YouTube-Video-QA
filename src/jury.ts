@@ -49,7 +49,7 @@ export const JurorAnswer = z.object({
     precedent: z.string().describe("The id of a precedent from the list"),
     point: z.string().describe("What the project does better, worse or differently than the precedent, in its picture and in what its jury praised or faulted, read through your concepts"),
   })).describe("Up to two, only when precedents are given"),
-  moves: list(MoveSchema).describe("Up to three massing moves"),
+  moves: list(MoveSchema).describe("Up to three moves, on the massing or the facade"),
 });
 
 export const Replies = z.object({

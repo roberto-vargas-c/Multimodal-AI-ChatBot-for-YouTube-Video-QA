@@ -162,6 +162,19 @@ describe("massing moves", () => {
     expect(r.map(m => [m.action, m.floors, m.metres])).toEqual([["remove_floors", 2, undefined], ["pull", undefined, 40], ["other", undefined, 3], ["other", 1, 3]]);
     expect(cleanMoves([{ ...base, title: "x", action: "other", passage: "b:1" }], known)).toEqual([]);
   });
+  it("keeps the facade moves Keystone can apply: a type needs its id, balconies a side", async () => {
+    const { cleanMoves, allMoves } = await import("../src/moves");
+    const r = cleanMoves([
+      { ...base, title: "Open the south to the square", action: "more_glazing", side: "south" },
+      { ...base, title: "Brick instead of glass", action: "facade_type", facadeType: "klinker" },
+      { ...base, title: "Another facade", action: "facade_type" },
+      { ...base, title: "Balconies", action: "balconies" },
+    ], known, 5);
+    expect(r.map(m => [m.action, m.side, m.facadeType])).toEqual([["more_glazing", "south", undefined], ["facade_type", undefined, "klinker"], ["other", undefined, undefined], ["other", undefined, undefined]]);
+    // two jurors asking for different facade types are two moves
+    const two = allMoves([{ juror: "A", moves: [r[1]] }, { juror: "B", moves: [{ ...r[1], facadeType: "loch" }, r[1]] }]);
+    expect(two.map(m => `${m.juror} ${m.facadeType}`)).toEqual(["A klinker", "B loch"]);
+  });
   it("tells the jurors the massing", () => {
     const b = brief({ project: { ...project, massing: { form: "Bar", floors: 5, sides: { north: "60 m, 5 storeys" } } } });
     expect(b).toContain("MASSING");
