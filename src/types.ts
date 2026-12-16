@@ -68,6 +68,7 @@ export interface ProjectSummary {
   grz?: number;
   gfz?: number;
   facade?: string;
+  facadeOptions?: { id: string; name: string; what?: string }[];   // the facade types Keystone can build instead; only when the facade is built
   structure?: string;
   style?: string;
   materials?: string[];

@@ -2,10 +2,13 @@
 // Each move is tied to one of the juror's concepts and grounded in one of their passages, like a reading. The actions follow the
 // massing operations Keystone has (push-pull on a side, stepping back the top floors, adding or taking away floors); anything else
 // ("open the courtyard to the street", "shift the tower east") is a move of kind "other", shown as text with its side highlighted.
+// Facade moves work the same way on the facade Keystone has built (the FACADE OPTIONS of the project): more or less window on a
+// side, another facade type from the catalogue, sun shading, a glazed ground floor, balconies.
 import { z } from "zod";
 
 export const SIDES = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west", "all"] as const;
-export const ACTIONS = ["add_floors", "remove_floors", "push", "pull", "step_back", "other"] as const;
+export const FACADE_ACTIONS = ["more_glazing", "less_glazing", "facade_type", "sun_shading", "open_ground", "balconies"] as const;
+export const ACTIONS = ["add_floors", "remove_floors", "push", "pull", "step_back", ...FACADE_ACTIONS, "other"] as const;
 export const FLOOR_RANGES = ["all", "ground", "upper", "top"] as const;
 
 export const MoveSchema = z.object({
@@ -14,8 +17,12 @@ export const MoveSchema = z.object({
     "add_floors / remove_floors: the whole building taller or lower by 'floors' floors;",
     "push / pull: the face on 'side' moved in (push) or out (pull) by 'metres' on the floors in 'range';",
     "step_back: the top 'floors' floors set back from 'side' by 'metres' (a terrace, or a wing lowered on that side);",
+    "more_glazing / less_glazing: wider or narrower windows on 'side' ('all' for every side);",
+    "facade_type: another facade from the project's facadeOptions, its id in 'facadeType';",
+    "sun_shading: vertical fins in front of the windows; open_ground: a fully glazed ground floor; balconies: balconies on 'side';",
     "other: anything else (open a court, shift or turn a volume, split a block, a new entrance), described in the title",
   ].join(" ")),
+  facadeType: z.string().optional().describe("For facade_type: the id of a facade from the project's facadeOptions"),
   side: z.enum(SIDES).optional().describe("The side of the building it acts on, north up; 'all' for every side. Required for push, pull, step_back"),
   floors: z.number().int().optional().describe("How many floors: for add_floors, remove_floors, step_back"),
   metres: z.number().optional().describe("How far: for push, pull, step_back"),
@@ -54,6 +61,8 @@ export function cleanMoves(moves: Move[], known: (id: string) => boolean, max = 
     if ((m.action === "add_floors" || m.action === "remove_floors") && !floors) return { ...out, action: "other" };
     if ((m.action === "push" || m.action === "pull") && (!m.side || !metres)) return { ...out, action: "other" };
     if (m.action === "step_back" && (!m.side || m.side === "all" || !floors || !metres)) return { ...out, action: "other" };
+    if (m.action === "facade_type" && !m.facadeType?.trim()) return { ...out, action: "other" };
+    if (m.action === "balconies" && !m.side) return { ...out, action: "other" };
     return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined)) as Move;
   }).slice(0, max);
 }
@@ -62,7 +71,7 @@ export function cleanMoves(moves: Move[], known: (id: string) => boolean, max = 
 export function allMoves(jurors: { juror: string; moves?: Move[] }[]): JurorMove[] {
   const seen = new Set<string>(), out: JurorMove[] = [];
   for (const j of jurors) for (const m of j.moves ?? []) {
-    const key = m.action === "other" ? `other|${m.title.toLowerCase()}` : `${m.action}|${m.side ?? ""}|${m.range ?? ""}`;
+    const key = m.action === "other" ? `other|${m.title.toLowerCase()}` : `${m.action}|${m.side ?? ""}|${m.range ?? ""}|${m.facadeType ?? ""}`;
     if (seen.has(key)) continue;
     seen.add(key); out.push({ ...m, juror: j.juror });
   }
@@ -70,9 +79,11 @@ export function allMoves(jurors: { juror: string; moves?: Move[] }[]): JurorMove
 }
 
 // what the jurors are told about proposing moves
-export const PROPOSE = "Then propose up to three massing moves: concrete changes to the form of the building that follow from your concerns" +
+export const PROPOSE = "Then propose up to three moves, on the massing or on the facade: concrete changes to the form of the building or to its facade that follow from your concerns" +
   " (or strengthen what you praise), each tied to one of your concepts and grounded in a passage. Read the MASSING section for the" +
   " building's sides, floors and dimensions, and refer to its sides by compass direction. Prefer the moves Keystone can make: add or" +
   " take away floors, push a face in or pull it out on one side, step back the top floors on one side; give the numbers (floors," +
-  " metres) from the building's own size and its neighbours'. Use 'other' for anything else, described concretely. Propose no move" +
+  " metres) from the building's own size and its neighbours'. Where the project lists facadeOptions its facade is built and can" +
+  " change too: more or less window on one side, another facade type from that list (by its id), sun shading, a glazed ground" +
+  " floor, balconies on one side; without that list, propose no facade move. Use 'other' for anything else, described concretely. Propose no move" +
   " the brief does not give you reason for.";
